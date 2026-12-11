@@ -142,6 +142,7 @@ def main():
     fill(os.path.join(out, NAME + '.xcodeproj', 'project.pbxproj'), repl)
     fill(os.path.join(app, NAME + '-Info.plist'), plist_repl)
     fill(os.path.join(app, NAME + '.entitlements'), plist_repl)
+    fill(os.path.join(app, 'dummy.cpp'), {'$cpp_code': ''})     # plugin glue code: none
     fill(os.path.join(schemes, NAME + '.xcscheme'), {'$binary': NAME, '$default_build_config': 'Release'})
     # the template's own display-name key must reach the plist; it is a build setting, nothing to do
     print('iOS project ready: %s (scheme %s)' % (out, NAME))
