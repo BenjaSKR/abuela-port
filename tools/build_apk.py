@@ -21,6 +21,7 @@ WORK = os.path.join(ROOT, 'work')
 KEYSTORE = os.environ.get('ABUELA_KEYSTORE', os.path.join(WORK, 'abuela.keystore'))
 KS_PASS = os.environ.get('ABUELA_KEYSTORE_PASS', 'abuela2026')
 KS_ALIAS = os.environ.get('ABUELA_KEYSTORE_ALIAS', 'abuela')
+PACKAGE = os.environ.get('ABUELA_PACKAGE', 'com.bikinihorrors.abuela')
 LABEL = 'ABUELA v3.0.9 Port'          # must stay 18 chars (== "godot-project-name")
 ICON_PNG = os.environ.get('ABUELA_ICON', os.path.join(ROOT, 'assets', 'icon.png'))
 _DEFAULT_ICON = os.path.join(ROOT, 'assets', 'icon.png')
@@ -168,11 +169,60 @@ def _webp(img):
 
 # ---------------------------------------------------------------- apk
 
+OLD_PACKAGE = 'com.godot.game'
+# strings of the manifest that are built from the package name (class names such as
+# com.godot.game.GodotApp must NOT change: the classes live in classes.dex)
+PACKAGE_STRINGS = {OLD_PACKAGE, OLD_PACKAGE + '.androidx-startup', OLD_PACKAGE + '.fileprovider'}
+
+
 def patch_arsc(data):
     old = b'godot-project-name'
     new = LABEL.encode('utf-8')
     assert len(old) == len(new), (len(old), len(new))
-    return data.replace(old, new)
+    data = data.replace(old, new)
+    # package name in the ResTable_package header: a fixed 128 x UTF-16 field (NUL padded)
+    old_u = OLD_PACKAGE.encode('utf-16le')
+    i = data.find(old_u)
+    assert i > 0 and data.count(old_u) == 1
+    new_u = PACKAGE.encode('utf-16le')
+    assert len(new_u) < 256
+    return data[:i] + new_u + b'\0' * (256 - len(new_u)) + data[i + 256:]
+
+
+def patch_manifest(data):
+    """Rewrite the package name inside the binary AndroidManifest.xml (UTF-16 string pool)."""
+    t, hs, total = struct.unpack('<HHI', data[:8])
+    assert t == 0x0003 and total == len(data)
+    o = 8
+    ct, ch, csz, cnt, scnt, flags, sstart, ststart = struct.unpack('<HHIIIIII', data[o:o + 28])
+    assert ct == 0x0001 and not (flags & 0x100) and scnt == 0, 'unexpected string pool layout'
+    offs = struct.unpack('<%dI' % cnt, data[o + 28:o + 28 + 4 * cnt])
+    strings = []
+    for off in offs:
+        p = o + sstart + off
+        n, = struct.unpack('<H', data[p:p + 2])
+        assert n < 0x8000
+        strings.append(data[p + 2:p + 2 + 2 * n].decode('utf-16le'))
+    changed = 0
+    for i, v in enumerate(strings):
+        if v in PACKAGE_STRINGS:
+            strings[i] = PACKAGE + v[len(OLD_PACKAGE):]
+            changed += 1
+    assert changed >= 1, 'package string not found in manifest'
+    blob = bytearray()
+    new_offs = []
+    for v in strings:
+        new_offs.append(len(blob))
+        blob += struct.pack('<H', len(v)) + v.encode('utf-16le') + b'\0\0'
+    while len(blob) % 4:
+        blob += b'\0'
+    new_sstart = 28 + 4 * cnt
+    new_csz = new_sstart + len(blob)
+    pool = struct.pack('<HHIIIIII', ct, ch, new_csz, cnt, 0, flags, new_sstart, 0) \
+        + struct.pack('<%dI' % cnt, *new_offs) + bytes(blob)
+    rest = data[o + csz:]
+    out = data[:8] + pool + rest
+    return out[:4] + struct.pack('<I', len(out)) + out[8:]
 
 
 def write_apk(out_path, entries, extra_files):
@@ -301,6 +351,9 @@ def main():
                 print('  ! no icon generated for', key)
         elif info.filename == 'resources.arsc':
             data = patch_arsc(data)
+            replaced += 1
+        elif info.filename == 'AndroidManifest.xml':
+            data = patch_manifest(data)
             replaced += 1
         entries.append((info.filename, data, 0 if info.compress_type == zipfile.ZIP_STORED else 1))
     tpl.close()

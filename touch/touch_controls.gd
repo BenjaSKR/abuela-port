@@ -43,6 +43,9 @@ const EVENT_ACTIONS := ["use", "interact", "drop_item", "wheel_up", "wheel_down"
 		"slot_1", "slot_2", "slot_3", "slot_4"]
 # buttons that are polled by the game (held while the finger is down)
 const HOLD_ACTIONS := ["run"]
+# when an ending cutscene finishes (the game then calls quit()), go back to this app
+const RETURN_PACKAGE := "com.benjitaskr.lol"
+const RETURN_ACTIVITIES := ["MainActivity"]   # tried as <package>.<name> if the launcher lookup fails
 # CROUCH latches the game's own "crouch" action (its state machine does the rest);
 # driven directly here: crouch_camera_y / crouch_capsule_height are applied to
 # the camera pivot and the collision shape below.
@@ -82,6 +85,9 @@ var _ui_targets := {}            # touch index -> {kind, control}
 var _fs_check: CheckBox = null
 var _crouching := false
 var _run_toggle := false          # RUN button state (latched)
+var _video_watch_t := 0.0
+var _watched_videos: Array = []
+var _returned := false
 var _stand_pending := false       # wants to stand up, waiting for headroom
 var _stand_shape_y := 0.0         # CollisionShape3D local y while standing
 var _crouch_blend := 0.0          # 0 = standing, 1 = fully crouched
@@ -459,7 +465,54 @@ func _update_joystick_target() -> void:
 
 # ---------------------------------------------------------------- per frame
 
+func _watch_videos(delta: float) -> void:
+	# the endings are plain VideoStreamPlayers followed by get_tree().quit()
+	_video_watch_t -= delta
+	if _video_watch_t > 0.0:
+		return
+	_video_watch_t = 0.3
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	for n in scene.find_children("*", "VideoStreamPlayer", true, false):
+		if not _watched_videos.has(n):
+			_watched_videos.append(n)
+			(n as VideoStreamPlayer).finished.connect(_on_video_finished)
+			print("[TOUCH] watching video: ", (n as VideoStreamPlayer).stream)
+
+
+func _on_video_finished() -> void:
+	print("[TOUCH] cutscene finished -> returning to ", RETURN_PACKAGE)
+	_return_to_other_app()
+
+
+func _return_to_other_app() -> void:
+	if _returned or not OS.has_feature("android"):
+		return
+	_returned = true
+	var rt = Engine.get_singleton("AndroidRuntime")
+	if rt == null:
+		return
+	var activity = rt.getActivity()
+	if activity == null:
+		return
+	var intent = null
+	var pm = activity.getPackageManager()
+	if pm != null:
+		intent = pm.getLaunchIntentForPackage(RETURN_PACKAGE)   # null if the package is not visible to us
+	if intent == null:
+		# explicit component: works even without <queries> in the manifest
+		var IntentClass = JavaClassWrapper.wrap("android.content.Intent")
+		intent = IntentClass.Intent()
+		intent.setAction("android.intent.action.MAIN")
+		intent.addCategory("android.intent.category.LAUNCHER")
+		intent.setClassName(RETURN_PACKAGE, RETURN_PACKAGE + "." + RETURN_ACTIVITIES[0])
+	intent.addFlags(0x10000000)   # FLAG_ACTIVITY_NEW_TASK
+	activity.startActivity(intent)
+
+
 func _process(delta: float) -> void:
+	_watch_videos(delta)
 	while not _pending_clicks.is_empty():
 		_inject_click(_pending_clicks.pop_front())
 	_track_player()
