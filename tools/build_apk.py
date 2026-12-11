@@ -277,7 +277,12 @@ def main():
     tpl = zipfile.ZipFile(TEMPLATE_APK)
     entries = []
     replaced = 0
+    # ABUELA_ABIS="armeabi-v7a" (or "arm64-v8a,armeabi-v7a") keeps only those native libs;
+    # empty / unset keeps every ABI in the template (universal APK).
+    abis = [x.strip() for x in os.environ.get('ABUELA_ABIS', '').split(',') if x.strip()]
     for info in tpl.infolist():
+        if abis and info.filename.startswith('lib/') and info.filename.split('/')[1] not in abis:
+            continue
         data = tpl.read(info.filename)
         base = info.filename.rsplit('/', 1)[-1]
         dens = density_of(info.filename)
