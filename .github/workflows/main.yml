@@ -163,7 +163,7 @@ jobs:
 
   ios:
     name: Build ABUELA iOS (unsigned .ipa)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 45
     needs: build
     # experimental: never blocks the Android build
