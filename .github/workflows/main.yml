@@ -189,6 +189,13 @@ jobs:
           name: build-output
           path: out
 
+      - name: Select the newest Xcode (the Godot iOS template needs the iOS 26 SDK)
+        run: |
+          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          echo "installed: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"
+          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
+          xcodebuild -version
+
       - name: Generate the Xcode project from the official Godot template
         run: python tools/build_ios.py out/game_touch.pck out/ios_project
 
