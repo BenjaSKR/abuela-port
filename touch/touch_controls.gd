@@ -43,7 +43,7 @@ const EVENT_ACTIONS := ["use", "interact", "drop_item", "wheel_up", "wheel_down"
 		"slot_1", "slot_2", "slot_3", "slot_4"]
 # buttons that are polled by the game (held while the finger is down)
 const HOLD_ACTIONS := ["run"]
-# the game's own crouch state machine never triggers (same on PC), so crouch is
+# CROUCH latches the game's own "crouch" action (its state machine does the rest);
 # driven directly here: crouch_camera_y / crouch_capsule_height are applied to
 # the camera pivot and the collision shape below.
 const CROUCH_CAMERA_DROP := 0.55  # metres the camera dips when crouching
@@ -404,69 +404,19 @@ func _flush_button_releases() -> void:
 
 
 func _toggle_crouch() -> void:
-	if _crouching:
-		# standing up: wait until there is room above (the game's UncrouchShape)
-		_stand_pending = true
-	else:
-		_stand_pending = false
-		_crouching = true
-	print("[TOUCH] crouch ", "stand-up requested" if _stand_pending else "on")
+	_crouching = not _crouching
+	print("[TOUCH] crouch ", "on" if _crouching else "off")
 
 
-func _head_blocked() -> bool:
-	var sc = _player.get("uncrouch_ray") if _player != null else null
-	if sc == null or not is_instance_valid(sc) or not (sc is ShapeCast3D):
-		return false
-	var shape_cast := sc as ShapeCast3D
-	shape_cast.force_shapecast_update()
-	return shape_cast.is_colliding()
-
-
-func _capture_stand_pose() -> void:
+func _apply_crouch(_delta: float) -> void:
+	# The game has its own crouch state machine (StateCrouch / StateCrouchWalk:
+	# capsule 0.9 m, camera 0.7, slow crouch speed, UncrouchShape check before
+	# standing). It is driven by Input.is_action_pressed("crouch"), so the
+	# CROUCH button just latches that action instead of faking a crouch here.
 	if _player == null or not is_instance_valid(_player):
+		Input.action_release("crouch")
 		return
-	if _pivot == null or not is_instance_valid(_pivot):
-		return
-	# only sample while fully standing, otherwise the reference height is wrong
-	if _crouch_blend > 0.0:
-		return
-	_stand_camera_y = _pivot.position.y
-	var cs := _player.get_node_or_null("CollisionShape3D") as CollisionShape3D
-	_capsule_shape = cs
-	if cs != null and cs.shape is CapsuleShape3D:
-		_stand_shape_y = cs.position.y
-		_stand_capsule = cs.shape.height
-		_capsule_radius = (cs.shape as CapsuleShape3D).radius
-
-
-func _apply_crouch(delta: float) -> void:
-	if _player == null or not is_instance_valid(_player):
-		return
-	if _pivot == null or not is_instance_valid(_pivot):
-		return
-	_capture_stand_pose()
-	if _stand_camera_y < 0.0:
-		return
-	if _stand_pending and _crouching:
-		if not _head_blocked():
-			_crouching = false
-			_stand_pending = false
-	var target := 1.0 if _crouching else 0.0
-	if absf(target - _crouch_blend) < 0.001:
-		return
-	_crouch_blend = move_toward(_crouch_blend, target, CROUCH_STEP * delta)
-	# the game rewrites CameraPivot.position every frame, but the camera's own
-	# local offset is ours to drive, so lower that instead
-	if _cam != null and is_instance_valid(_cam):
-		_cam.position.y = _stand_cam_y - CROUCH_CAMERA_DROP * _crouch_blend
-	if _capsule_shape != null and _stand_capsule > 0.0 and _capsule_shape.shape is CapsuleShape3D:
-		var cap := _capsule_shape.shape as CapsuleShape3D
-		var new_h := lerpf(_stand_capsule, maxf(CROUCH_CAPSULE_HEIGHT, _capsule_radius * 2.0), _crouch_blend)
-		cap.height = new_h
-		# keep the feet where they are: a capsule resizes around its centre, so
-		# without this the bottom jumps up/down and the body ends up inside the
-		# floor when standing up (and falls through thin floors)
-		_capsule_shape.position.y = _stand_shape_y - (_stand_capsule - new_h) * 0.5
+	_set_action("crouch", 1.0 if _crouching else 0.0)
 
 
 func _send_event(action: String, pressed: bool) -> void:
