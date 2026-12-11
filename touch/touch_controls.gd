@@ -82,6 +82,8 @@ var _ui_targets := {}            # touch index -> {kind, control}
 var _fs_check: CheckBox = null
 var _crouching := false
 var _run_toggle := false          # RUN button state (latched)
+var _stand_pending := false       # wants to stand up, waiting for headroom
+var _stand_shape_y := 0.0         # CollisionShape3D local y while standing
 var _crouch_blend := 0.0          # 0 = standing, 1 = fully crouched
 var _cam: Camera3D = null
 var _stand_cam_y := 0.0
@@ -296,13 +298,19 @@ func _press_button(b: Btn, pos: Vector2, index: int) -> void:
 		print("[TOUCH] run ", "on" if _run_toggle else "off")
 		b.fired = true
 	elif b.action == "use":
-		# the game only fires while the mouse is captured (nef.gd: use ->
-		# `if Input.mouse_mode == MOUSE_MODE_CAPTURED`). On Android it is not
-		# guaranteed to be captured, so make sure it is before the shot.
-		_ensure_mouse_captured()
-		_send_event(b.action, true)
-		b.fired = true
-		b.press_time = _now()
+		# nef.gd only reacts to `use` while Input.mouse_mode == CAPTURED, and Android
+		# ignores CAPTURED without a physical mouse, so the event is never accepted.
+		# Call the same method the game calls (try_use_equipped_item -> try_shoot)
+		# directly; it still honours ammo and the reload cooldown.
+		b.fired = false
+		if _player != null and is_instance_valid(_player) and not get_tree().paused \
+				and _player.has_method("try_use_equipped_item"):
+			_player.call("try_use_equipped_item")
+			print("[TOUCH] fire -> try_use_equipped_item")
+		else:
+			_send_event(b.action, true)
+			b.fired = true
+			b.press_time = _now()
 	elif b.action in EVENT_ACTIONS or b.action == "jump":
 		# one-shot command: a real action event, sent now
 		_send_event(b.action, true)
@@ -395,19 +403,23 @@ func _flush_button_releases() -> void:
 				_send_event(b.action, false)
 
 
-func _ensure_mouse_captured() -> void:
-	if _player == null or not is_instance_valid(_player):
-		return
-	if get_tree().paused:
-		return
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		print("[TOUCH] mouse mode was ", Input.mouse_mode, " -> captured (needed to fire)")
-		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-
-
 func _toggle_crouch() -> void:
-	_crouching = not _crouching
-	print("[TOUCH] crouch ", "on" if _crouching else "off")
+	if _crouching:
+		# standing up: wait until there is room above (the game's UncrouchShape)
+		_stand_pending = true
+	else:
+		_stand_pending = false
+		_crouching = true
+	print("[TOUCH] crouch ", "stand-up requested" if _stand_pending else "on")
+
+
+func _head_blocked() -> bool:
+	var sc = _player.get("uncrouch_ray") if _player != null else null
+	if sc == null or not is_instance_valid(sc) or not (sc is ShapeCast3D):
+		return false
+	var shape_cast := sc as ShapeCast3D
+	shape_cast.force_shapecast_update()
+	return shape_cast.is_colliding()
 
 
 func _capture_stand_pose() -> void:
@@ -416,12 +428,13 @@ func _capture_stand_pose() -> void:
 	if _pivot == null or not is_instance_valid(_pivot):
 		return
 	# only sample while fully standing, otherwise the reference height is wrong
-	if _crouch_blend > 0.02:
+	if _crouch_blend > 0.0:
 		return
 	_stand_camera_y = _pivot.position.y
 	var cs := _player.get_node_or_null("CollisionShape3D") as CollisionShape3D
 	_capsule_shape = cs
 	if cs != null and cs.shape is CapsuleShape3D:
+		_stand_shape_y = cs.position.y
 		_stand_capsule = cs.shape.height
 		_capsule_radius = (cs.shape as CapsuleShape3D).radius
 
@@ -434,6 +447,10 @@ func _apply_crouch(delta: float) -> void:
 	_capture_stand_pose()
 	if _stand_camera_y < 0.0:
 		return
+	if _stand_pending and _crouching:
+		if not _head_blocked():
+			_crouching = false
+			_stand_pending = false
 	var target := 1.0 if _crouching else 0.0
 	if absf(target - _crouch_blend) < 0.001:
 		return
@@ -444,7 +461,12 @@ func _apply_crouch(delta: float) -> void:
 		_cam.position.y = _stand_cam_y - CROUCH_CAMERA_DROP * _crouch_blend
 	if _capsule_shape != null and _stand_capsule > 0.0 and _capsule_shape.shape is CapsuleShape3D:
 		var cap := _capsule_shape.shape as CapsuleShape3D
-		cap.height = lerpf(_stand_capsule, maxf(CROUCH_CAPSULE_HEIGHT, _capsule_radius * 2.0), _crouch_blend)
+		var new_h := lerpf(_stand_capsule, maxf(CROUCH_CAPSULE_HEIGHT, _capsule_radius * 2.0), _crouch_blend)
+		cap.height = new_h
+		# keep the feet where they are: a capsule resizes around its centre, so
+		# without this the bottom jumps up/down and the body ends up inside the
+		# floor when standing up (and falls through thin floors)
+		_capsule_shape.position.y = _stand_shape_y - (_stand_capsule - new_h) * 0.5
 
 
 func _send_event(action: String, pressed: bool) -> void:
@@ -588,6 +610,7 @@ func _track_player() -> void:
 		_pivot = p.get_node_or_null("CameraPivot") as Node3D
 		_cam = _pivot.get_node_or_null("Camera3D") as Camera3D if _pivot else null
 		_crouching = false
+		_stand_pending = false
 		_crouch_blend = 0.0
 		_stand_camera_y = -1.0
 		_stand_capsule = -1.0
