@@ -277,9 +277,11 @@ def main():
     tpl = zipfile.ZipFile(TEMPLATE_APK)
     entries = []
     replaced = 0
-    # ABUELA_ABIS="armeabi-v7a" (or "arm64-v8a,armeabi-v7a") keeps only those native libs;
-    # empty / unset keeps every ABI in the template (universal APK).
-    abis = [x.strip() for x in os.environ.get('ABUELA_ABIS', '').split(',') if x.strip()]
+    # ABUELA_ABIS="armeabi-v7a" keeps only that ABI. Default: ARM only (arm64-v8a + armeabi-v7a);
+    # x86 / x86_64 (emulators, Chromebooks) are dropped to save ~50 MB. ABUELA_ABIS=all keeps everything.
+    abis = [x.strip() for x in os.environ.get('ABUELA_ABIS', 'arm64-v8a,armeabi-v7a').split(',') if x.strip()]
+    if abis == ['all']:
+        abis = []
     for info in tpl.infolist():
         if abis and info.filename.startswith('lib/') and info.filename.split('/')[1] not in abis:
             continue

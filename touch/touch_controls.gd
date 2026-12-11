@@ -25,8 +25,8 @@ const JOY_RADIUS := 125.0         # px, joystick deflection radius
 const DEAD_ZONE := 0.10
 const JOY_SMOOTH := 22.0          # higher = snappier joystick response
 const KNOB_SMOOTH := 26.0
-const AUTO_RUN := true            # run automatically at full joystick deflection
-const RUN_THRESHOLD := 0.85
+# RUN is a toggle button (tap once = run until tapped again); never auto-run,
+# and never run while crouched (same as the PC build)
 const PITCH_LIMIT := 1.35         # rad, same range the game itself uses
 const LOOK_SCALE := 1.0           # multiplier on the game mouse sensitivity
 const BTN_R := 46.0
@@ -81,6 +81,7 @@ var _scale := 1.0
 var _ui_targets := {}            # touch index -> {kind, control}
 var _fs_check: CheckBox = null
 var _crouching := false
+var _run_toggle := false          # RUN button state (latched)
 var _crouch_blend := 0.0          # 0 = standing, 1 = fully crouched
 var _cam: Camera3D = null
 var _stand_cam_y := 0.0
@@ -290,6 +291,18 @@ func _press_button(b: Btn, pos: Vector2, index: int) -> void:
 	if b.action == "crouch":
 		_toggle_crouch()
 		b.fired = true
+	elif b.action == "run":
+		_run_toggle = not _run_toggle
+		print("[TOUCH] run ", "on" if _run_toggle else "off")
+		b.fired = true
+	elif b.action == "use":
+		# the game only fires while the mouse is captured (nef.gd: use ->
+		# `if Input.mouse_mode == MOUSE_MODE_CAPTURED`). On Android it is not
+		# guaranteed to be captured, so make sure it is before the shot.
+		_ensure_mouse_captured()
+		_send_event(b.action, true)
+		b.fired = true
+		b.press_time = _now()
 	elif b.action in EVENT_ACTIONS or b.action == "jump":
 		# one-shot command: a real action event, sent now
 		_send_event(b.action, true)
@@ -345,7 +358,7 @@ func _release_point(index: int, pos: Vector2 = Vector2(-1, -1)) -> void:
 			var b: Btn = owner["btn"]
 			b.held = false
 			b.index = -1
-			if b.action == "crouch":
+			if b.action == "crouch" or b.action == "run":
 				pass
 			elif b.action in EVENT_ACTIONS or b.action == "jump":
 				# respect the minimum hold so the game sees the press
@@ -361,8 +374,7 @@ func _release_point(index: int, pos: Vector2 = Vector2(-1, -1)) -> void:
 			_joy_target = Vector2.ZERO
 			for a in ["move_up", "move_down", "move_left", "move_right"]:
 				Input.action_release(a)
-			if not _button_holds("run"):
-				Input.action_release("run")
+			Input.action_release("run")
 		"look":
 			_look_touch = -1
 		"widget":
@@ -381,6 +393,16 @@ func _flush_button_releases() -> void:
 			if b.fired:
 				b.fired = false
 				_send_event(b.action, false)
+
+
+func _ensure_mouse_captured() -> void:
+	if _player == null or not is_instance_valid(_player):
+		return
+	if get_tree().paused:
+		return
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		print("[TOUCH] mouse mode was ", Input.mouse_mode, " -> captured (needed to fire)")
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _toggle_crouch() -> void:
@@ -527,8 +549,9 @@ func _apply_joystick(delta: float) -> void:
 	_set_action("move_right", v.x)
 	_set_action("move_up", -v.y)
 	_set_action("move_down", v.y)
-	if AUTO_RUN and _joy_touch >= 0 and not _button_holds("run"):
-		_set_action("run", 1.0 if v.length() >= RUN_THRESHOLD else 0.0)
+	# run only when latched on, moving and standing up
+	var want_run := _run_toggle and not _crouching and v.length() > 0.0
+	_set_action("run", 1.0 if want_run else 0.0)
 
 
 func _button_holds(action: String) -> bool:
@@ -662,7 +685,7 @@ func _draw_ui() -> void:
 	var font := ThemeDB.fallback_font
 	for b in _buttons:
 		var col := Color(1, 1, 1, 0.16)
-		if b.held:
+		if b.held or (b.action == "run" and _run_toggle):
 			col = Color(0.4, 0.9, 1.0, 0.45)
 		c.draw_circle(b.rect.get_center(), r, col)
 		c.draw_arc(b.rect.get_center(), r, 0, TAU, 32, Color(1, 1, 1, 0.45), 2.0)

@@ -155,3 +155,15 @@ ABUELA_EXE=/path/to/ABUELA.exe python3 tools/extract_base.py
 python3 tools/build_game.py          # 生成 out/game_touch.pck
 python3 tools/build_apk.py           # 生成并签名 out/ABUELA.apk
 ```
+
+## 七、更新（控制 / 体积）
+
+- **RUN 按钮是开关**：点一次持续奔跑，再点一次恢复；不再靠摇杆推到底自动冲刺。
+- **蹲下时不会奔跑**（与 PC 版一致）。
+- **FIRE 修复**：原游戏脚本 `nef.gd` 只在 `Input.mouse_mode == MOUSE_MODE_CAPTURED` 时响应 `use`（开枪），
+  而 Android 上鼠标模式不一定是 CAPTURED（`interact` 没有这个判断，所以 USE 一直正常）。
+  触屏层现在在开火前确保处于 CAPTURED。
+- **APK 变小**：默认只打包 `arm64-v8a` + `armeabi-v7a`（去掉 x86/x86_64），另出单架构 APK
+  （`ABUELA-arm64-v8a.apk`、`ABUELA-armeabi-v7a.apk`）；`ABUELA_ABIS=all` 可保留全部架构。
+  两段结局 OGV 用 Theora 960 宽重编码（约 −4.8 MB，`tools/optimize_assets.py`）。
+- **iOS**：`tools/build_ios.py` + CI 的 `ios` 任务生成未签名 IPA（实验性）。

@@ -79,7 +79,7 @@ def load_base():
     return p
 
 
-def build_variant(out_pck, emulate_touch_from_mouse=False, selftest=False):
+def build_variant(out_pck, emulate_touch_from_mouse=False, selftest=False, optimize=False):
     p = load_base()
 
     entries = ecfg_patch.parse(p.get_file('project.binary'))
@@ -95,6 +95,10 @@ def build_variant(out_pck, emulate_touch_from_mouse=False, selftest=False):
     if selftest:
         p.set_file('touch/selftest.gd', SELFTEST)
 
+    if optimize:
+        import optimize_assets
+        optimize_assets.optimize(p)
+
     os.makedirs(os.path.dirname(out_pck), exist_ok=True)
     n = p.write(out_pck)
     print('wrote %s: %d bytes, %d files' % (out_pck, n, len(p.files)))
@@ -102,6 +106,6 @@ def build_variant(out_pck, emulate_touch_from_mouse=False, selftest=False):
 
 
 if __name__ == '__main__':
-    build_variant(os.path.join(OUT_DIR, 'game_touch.pck'), False)
+    build_variant(os.path.join(OUT_DIR, 'game_touch.pck'), False, optimize=True)
     build_variant(os.path.join(OUT_DIR, 'game_selftest.pck'), False, selftest=True)
     build_variant(os.path.join(OUT_DIR, 'game_touch_test.pck'), True)
